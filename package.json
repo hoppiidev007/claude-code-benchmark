@@ -1,0 +1,15 @@
+{
+  "name": "claude-code-review-bench",
+  "version": "0.1.0",
+  "description": "Benchmark for measuring Claude Code review quality. 10 React/Next.js tasks with automated scoring.",
+  "type": "module",
+  "scripts": {
+    "bench": "bash scripts/run-bench.sh",
+    "score": "npx tsx scripts/score.ts",
+    "report": "npx tsx scripts/report.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}
