@@ -1,46 +1,32 @@
-import { readFileSync, existsSync, readdirSync } from "fs";
+import { readFileSync, readdirSync, existsSync } from "fs";
 import { join } from "path";
 
 interface TaskScore {
   task: string;
-  expectedBugs: number;
-  detectedBugs: number;
-  totalFindings: number;
-  truePositives: number;
-  falsePositives: number;
-  recall: number;
-  precision: number;
-  f1: number;
-  detectedIds: string[];
-  missedIds: string[];
+  passed: number;
+  total: number;
+  successRate: number;
 }
 
-interface RunResult {
-  run: number;
-  tasks: TaskScore[];
-  aggregate: {
-    recall: number;
-    precision: number;
-    f1: number;
-  };
+interface ConfigScore {
+  config: string;
+  totalTasks: number;
+  totalRuns: number;
+  overallSuccessRate: number;
+  perTask: TaskScore[];
+  perRun: { run: number; passed: number; total: number; successRate: number }[];
 }
 
 const ROOT = join(import.meta.dirname, "..");
 const RESULTS_DIR = join(ROOT, "results");
 
-function pct(n: number): string {
-  return (n * 100).toFixed(1) + "%";
-}
-
-function getMedian(results: RunResult[]): RunResult {
-  const sorted = [...results].sort(
-    (a, b) => a.aggregate.f1 - b.aggregate.f1
-  );
-  return sorted[Math.floor(sorted.length / 2)];
-}
-
 function main() {
-  // Find all scored result files
+  if (!existsSync(RESULTS_DIR)) {
+    console.error("No results directory found. Run benchmarks first.");
+    process.exit(1);
+  }
+
+  // Find all scored JSON files
   const scoredFiles = readdirSync(RESULTS_DIR).filter((f) =>
     f.endsWith("-scored.json")
   );
@@ -50,78 +36,65 @@ function main() {
     process.exit(1);
   }
 
-  const configs = new Map<string, RunResult[]>();
-  for (const file of scoredFiles) {
-    const configName = file.replace("-scored.json", "");
-    const data: RunResult[] = JSON.parse(
-      readFileSync(join(RESULTS_DIR, file), "utf-8")
-    );
-    configs.set(configName, data);
-  }
-
-  // === Summary Table ===
-  console.log("# Claude Code Review Benchmark Report\n");
-  console.log("## Summary\n");
-  console.log(
-    "| Config | Recall | Precision | F1 | Runs |"
-  );
-  console.log(
-    "|--------|--------|-----------|-----|------|"
+  const configs: ConfigScore[] = scoredFiles.map((f) =>
+    JSON.parse(readFileSync(join(RESULTS_DIR, f), "utf-8"))
   );
 
-  for (const [name, results] of configs) {
-    const median = getMedian(results);
-    console.log(
-      `| ${name} | ${pct(median.aggregate.recall)} | ${pct(median.aggregate.precision)} | ${pct(median.aggregate.f1)} | ${results.length} |`
-    );
-  }
-
-  // === Per-task breakdown for each config ===
-  for (const [name, results] of configs) {
-    const median = getMedian(results);
-
-    console.log(`\n## ${name} (Run ${median.run} — median)\n`);
-    console.log(
-      "| Task | Expected | Detected | Findings | Recall | Precision | F1 | Missed |"
-    );
-    console.log(
-      "|------|----------|----------|----------|--------|-----------|-----|--------|"
-    );
-
-    for (const task of median.tasks) {
-      const missed =
-        task.missedIds.length > 0 ? task.missedIds.join(", ") : "—";
-      console.log(
-        `| ${task.task} | ${task.expectedBugs} | ${task.detectedBugs} | ${task.totalFindings} | ${pct(task.recall)} | ${pct(task.precision)} | ${pct(task.f1)} | ${missed} |`
-      );
+  // Collect all task names
+  const allTasks = new Set<string>();
+  for (const c of configs) {
+    for (const t of c.perTask) {
+      allTasks.add(t.task);
     }
   }
+  const taskList = [...allTasks].sort();
 
-  // === Comparison (if multiple configs) ===
-  if (configs.size >= 2) {
-    const entries = [...configs.entries()];
-    const base = getMedian(entries[0][1]);
-    const compare = getMedian(entries[1][1]);
+  // Print markdown report
+  console.log("# Claude Code Benchmark Report\n");
+  console.log("## Overall Success Rate\n");
+  console.log("| Config | Success Rate | Runs |");
+  console.log("|--------|-------------|------|");
+  for (const c of configs) {
+    console.log(
+      `| ${c.config} | **${c.overallSuccessRate.toFixed(1)}%** | ${c.totalRuns} |`
+    );
+  }
 
-    console.log("\n## Comparison\n");
+  // Delta if 2 configs
+  if (configs.length === 2) {
+    const delta = configs[1].overallSuccessRate - configs[0].overallSuccessRate;
+    const sign = delta >= 0 ? "+" : "";
     console.log(
-      `| Metric | ${entries[0][0]} | ${entries[1][0]} | Delta |`
+      `\n**Delta (${configs[1].config} vs ${configs[0].config}): ${sign}${delta.toFixed(1)}pp**\n`
     );
-    console.log("|--------|--------|--------|-------|");
+  }
 
-    const deltaR = compare.aggregate.recall - base.aggregate.recall;
-    const deltaP = compare.aggregate.precision - base.aggregate.precision;
-    const deltaF = compare.aggregate.f1 - base.aggregate.f1;
+  console.log("\n## Per-Task Breakdown\n");
 
-    console.log(
-      `| Recall | ${pct(base.aggregate.recall)} | ${pct(compare.aggregate.recall)} | ${deltaR >= 0 ? "+" : ""}${pct(deltaR)} |`
-    );
-    console.log(
-      `| Precision | ${pct(base.aggregate.precision)} | ${pct(compare.aggregate.precision)} | ${deltaP >= 0 ? "+" : ""}${pct(deltaP)} |`
-    );
-    console.log(
-      `| F1 | ${pct(base.aggregate.f1)} | ${pct(compare.aggregate.f1)} | ${deltaF >= 0 ? "+" : ""}${pct(deltaF)} |`
-    );
+  // Header
+  const header = ["| Task", ...configs.map((c) => c.config), "|"].join(" | ");
+  const separator = ["|---", ...configs.map(() => "---"), "|"].join("|");
+  console.log(header);
+  console.log(separator);
+
+  for (const task of taskList) {
+    const cells = configs.map((c) => {
+      const t = c.perTask.find((p) => p.task === task);
+      if (!t) return "-";
+      return `${t.successRate.toFixed(0)}%`;
+    });
+    console.log(`| ${task} | ${cells.join(" | ")} |`);
+  }
+
+  console.log("\n## Per-Run Breakdown\n");
+  for (const c of configs) {
+    console.log(`### ${c.config}\n`);
+    console.log("| Run | Passed | Total | Rate |");
+    console.log("|-----|--------|-------|------|");
+    for (const r of c.perRun) {
+      console.log(`| ${r.run} | ${r.passed} | ${r.total} | ${r.successRate.toFixed(0)}% |`);
+    }
+    console.log("");
   }
 }
 

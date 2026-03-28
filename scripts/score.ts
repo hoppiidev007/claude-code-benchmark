@@ -1,223 +1,117 @@
-import { readFileSync, readdirSync, writeFileSync, existsSync } from "fs";
-import { join, basename } from "path";
+import { readFileSync, writeFileSync, existsSync } from "fs";
+import { join } from "path";
 
-interface ExpectedBug {
-  id: string;
-  description: string;
-  severity: string;
-  keywords: string[];
-}
-
-interface Expected {
-  [taskName: string]: {
-    bugs: ExpectedBug[];
-  };
-}
-
-interface Finding {
-  id: string;
-  severity: string;
-  category: string;
-  line: number;
-  description: string;
-  suggestion: string;
+interface RunResult {
+  run: number;
+  task: string;
+  result: "pass" | "fail";
+  time: number;
+  config: string;
 }
 
 interface TaskScore {
   task: string;
-  expectedBugs: number;
-  detectedBugs: number;
-  totalFindings: number;
-  truePositives: number;
-  falsePositives: number;
-  recall: number;
-  precision: number;
-  f1: number;
-  detectedIds: string[];
-  missedIds: string[];
+  passed: number;
+  total: number;
+  successRate: number;
 }
 
-interface RunResult {
-  run: number;
-  tasks: TaskScore[];
-  aggregate: {
-    recall: number;
-    precision: number;
-    f1: number;
-  };
+interface ConfigScore {
+  config: string;
+  totalTasks: number;
+  totalRuns: number;
+  overallSuccessRate: number;
+  perTask: TaskScore[];
+  perRun: { run: number; passed: number; total: number; successRate: number }[];
 }
 
 const ROOT = join(import.meta.dirname, "..");
-const EXPECTED_PATH = join(ROOT, "answers", "expected.json");
 const RESULTS_DIR = join(ROOT, "results");
-
-function parseFindings(output: string): Finding[] {
-  // Extract JSON block from output
-  const jsonMatch = output.match(/```json\s*([\s\S]*?)```/);
-  const jsonStr = jsonMatch ? jsonMatch[1] : output;
-
-  try {
-    // Try to parse the whole thing as JSON
-    const parsed = JSON.parse(jsonStr.trim());
-    if (parsed.findings && Array.isArray(parsed.findings)) {
-      return parsed.findings;
-    }
-    return [];
-  } catch {
-    // Try to find a JSON object in the text
-    const objectMatch = jsonStr.match(/\{[\s\S]*"findings"[\s\S]*\}/);
-    if (objectMatch) {
-      try {
-        const parsed = JSON.parse(objectMatch[0]);
-        return parsed.findings || [];
-      } catch {
-        return [];
-      }
-    }
-    return [];
-  }
-}
-
-function matchBug(bug: ExpectedBug, findings: Finding[]): boolean {
-  const keywords = bug.keywords.map((k) => k.toLowerCase());
-
-  for (const finding of findings) {
-    const text = `${finding.description} ${finding.suggestion}`.toLowerCase();
-    const matchCount = keywords.filter((kw) => text.includes(kw)).length;
-    // Require at least 2 keyword matches for confidence
-    if (matchCount >= 2) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function scoreTask(
-  taskName: string,
-  expected: ExpectedBug[],
-  findings: Finding[]
-): TaskScore {
-  const detectedIds: string[] = [];
-  const missedIds: string[] = [];
-
-  for (const bug of expected) {
-    if (matchBug(bug, findings)) {
-      detectedIds.push(bug.id);
-    } else {
-      missedIds.push(bug.id);
-    }
-  }
-
-  const truePositives = detectedIds.length;
-  const expectedCount = expected.length;
-  const totalFindings = findings.length;
-
-  // False positives: findings that don't match any expected bug
-  // Approximation: total findings minus true positives
-  const falsePositives = Math.max(0, totalFindings - truePositives);
-
-  const recall = expectedCount > 0 ? truePositives / expectedCount : 0;
-  const precision =
-    totalFindings > 0 ? truePositives / totalFindings : 0;
-  const f1 =
-    recall + precision > 0
-      ? (2 * recall * precision) / (recall + precision)
-      : 0;
-
-  return {
-    task: taskName,
-    expectedBugs: expectedCount,
-    detectedBugs: truePositives,
-    totalFindings,
-    truePositives,
-    falsePositives,
-    recall,
-    precision,
-    f1,
-    detectedIds,
-    missedIds,
-  };
-}
 
 function main() {
   const config = process.argv[2] || "bare";
-  const configDir = join(RESULTS_DIR, config);
+  const resultsFile = join(RESULTS_DIR, `${config}-results.jsonl`);
 
-  if (!existsSync(configDir)) {
-    console.error(`Results directory not found: ${configDir}`);
-    console.error("Run 'npm run bench -- --config " + config + "' first.");
+  if (!existsSync(resultsFile)) {
+    console.error(`Results file not found: ${resultsFile}`);
+    console.error(`Run 'npm run bench -- --config ${config}' first.`);
     process.exit(1);
   }
 
-  const expected: Expected = JSON.parse(readFileSync(EXPECTED_PATH, "utf-8"));
-  const files = readdirSync(configDir).filter((f) => f.endsWith(".txt"));
+  const lines = readFileSync(resultsFile, "utf-8")
+    .split("\n")
+    .filter((l) => l.trim());
+  const results: RunResult[] = lines.map((l) => JSON.parse(l));
 
-  // Group files by run number
-  const runGroups = new Map<number, Map<string, string>>();
-  for (const file of files) {
-    const match = file.match(/^run(\d+)_(.+)\.txt$/);
-    if (!match) continue;
-    const runNum = parseInt(match[1]);
-    const taskName = match[2];
-    if (!runGroups.has(runNum)) runGroups.set(runNum, new Map());
-    runGroups.get(runNum)!.set(taskName, join(configDir, file));
+  // Group by task
+  const taskMap = new Map<string, { passed: number; total: number }>();
+  for (const r of results) {
+    if (!taskMap.has(r.task)) taskMap.set(r.task, { passed: 0, total: 0 });
+    const entry = taskMap.get(r.task)!;
+    entry.total++;
+    if (r.result === "pass") entry.passed++;
   }
 
-  const results: RunResult[] = [];
+  const perTask: TaskScore[] = [...taskMap.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([task, { passed, total }]) => ({
+      task,
+      passed,
+      total,
+      successRate: total > 0 ? (passed / total) * 100 : 0,
+    }));
 
-  for (const [runNum, tasks] of [...runGroups.entries()].sort(
-    (a, b) => a[0] - b[0]
-  )) {
-    const taskScores: TaskScore[] = [];
-
-    for (const [taskName, filePath] of [...tasks.entries()].sort()) {
-      const output = readFileSync(filePath, "utf-8");
-      const findings = parseFindings(output);
-      const expectedBugs = expected[taskName]?.bugs || [];
-      const score = scoreTask(taskName, expectedBugs, findings);
-      taskScores.push(score);
-    }
-
-    const avgRecall =
-      taskScores.reduce((s, t) => s + t.recall, 0) / taskScores.length;
-    const avgPrecision =
-      taskScores.reduce((s, t) => s + t.precision, 0) / taskScores.length;
-    const avgF1 =
-      avgRecall + avgPrecision > 0
-        ? (2 * avgRecall * avgPrecision) / (avgRecall + avgPrecision)
-        : 0;
-
-    results.push({
-      run: runNum,
-      tasks: taskScores,
-      aggregate: { recall: avgRecall, precision: avgPrecision, f1: avgF1 },
-    });
+  // Group by run
+  const runMap = new Map<number, { passed: number; total: number }>();
+  for (const r of results) {
+    if (!runMap.has(r.run)) runMap.set(r.run, { passed: 0, total: 0 });
+    const entry = runMap.get(r.run)!;
+    entry.total++;
+    if (r.result === "pass") entry.passed++;
   }
 
-  // Save results
+  const perRun = [...runMap.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([run, { passed, total }]) => ({
+      run,
+      passed,
+      total,
+      successRate: total > 0 ? (passed / total) * 100 : 0,
+    }));
+
+  // Overall
+  const totalPassed = results.filter((r) => r.result === "pass").length;
+  const totalResults = results.length;
+  const overallSuccessRate =
+    totalResults > 0 ? (totalPassed / totalResults) * 100 : 0;
+
+  const score: ConfigScore = {
+    config,
+    totalTasks: taskMap.size,
+    totalRuns: runMap.size,
+    overallSuccessRate,
+    perTask,
+    perRun,
+  };
+
+  // Save
   const outputPath = join(RESULTS_DIR, `${config}-scored.json`);
-  writeFileSync(outputPath, JSON.stringify(results, null, 2));
+  writeFileSync(outputPath, JSON.stringify(score, null, 2));
   console.log(`Scores saved to: ${outputPath}`);
 
   // Print summary
   console.log(`\n=== Scores for config: ${config} ===\n`);
-  for (const run of results) {
-    console.log(`Run ${run.run}:`);
-    console.log(
-      `  Recall: ${(run.aggregate.recall * 100).toFixed(1)}%  Precision: ${(run.aggregate.precision * 100).toFixed(1)}%  F1: ${(run.aggregate.f1 * 100).toFixed(1)}%`
-    );
+  console.log(`Overall Success Rate: ${overallSuccessRate.toFixed(1)}%\n`);
+
+  console.log("Per Task:");
+  for (const t of perTask) {
+    const bar = t.successRate === 100 ? "PASS" : t.successRate === 0 ? "FAIL" : "PARTIAL";
+    console.log(`  ${t.task.padEnd(25)} ${t.passed}/${t.total} (${t.successRate.toFixed(0)}%) ${bar}`);
   }
 
-  if (results.length > 1) {
-    const medianIdx = Math.floor(results.length / 2);
-    const sorted = [...results].sort(
-      (a, b) => a.aggregate.f1 - b.aggregate.f1
-    );
-    const median = sorted[medianIdx];
-    console.log(`\nMedian (Run ${median.run}):`);
-    console.log(
-      `  Recall: ${(median.aggregate.recall * 100).toFixed(1)}%  Precision: ${(median.aggregate.precision * 100).toFixed(1)}%  F1: ${(median.aggregate.f1 * 100).toFixed(1)}%`
-    );
+  console.log("\nPer Run:");
+  for (const r of perRun) {
+    console.log(`  Run ${r.run}: ${r.passed}/${r.total} (${r.successRate.toFixed(0)}%)`);
   }
 }
 
