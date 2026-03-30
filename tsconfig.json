@@ -10,5 +10,11 @@
     "jsx": "react-jsx",
     "types": ["vitest/globals"]
   },
-  "include": ["scripts/**/*.ts", "tasks/**/*.tsx", "tasks/**/*.ts"]
+  "include": [
+    "scripts/**/*.ts",
+    "tasks/**/*.ts",
+    "tasks/**/*.tsx",
+    "lib/**/*.ts",
+    "types/**/*.ts"
+  ]
 }

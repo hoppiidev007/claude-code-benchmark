@@ -1,20 +1,14 @@
 import { readFileSync, readdirSync, existsSync } from "fs";
 import { join } from "path";
 
-interface TaskScore {
+interface TaskResult {
   task: string;
-  passed: number;
-  total: number;
-  successRate: number;
-}
-
-interface ConfigScore {
   config: string;
-  totalTasks: number;
-  totalRuns: number;
-  overallSuccessRate: number;
-  perTask: TaskScore[];
-  perRun: { run: number; passed: number; total: number; successRate: number }[];
+  total_checks: number;
+  passed_checks: number;
+  compliance_rate: number;
+  failed_rules: string[];
+  time: number;
 }
 
 const ROOT = join(import.meta.dirname, "..");
@@ -26,75 +20,123 @@ function main() {
     process.exit(1);
   }
 
-  // Find all scored JSON files
-  const scoredFiles = readdirSync(RESULTS_DIR).filter((f) =>
-    f.endsWith("-scored.json")
+  const resultFiles = readdirSync(RESULTS_DIR).filter((f) =>
+    f.endsWith("-results.jsonl")
   );
 
-  if (scoredFiles.length === 0) {
-    console.error("No scored results found. Run 'npm run score' first.");
+  if (resultFiles.length === 0) {
+    console.error("No result files found. Run 'npm run bench' first.");
     process.exit(1);
   }
 
-  const configs: ConfigScore[] = scoredFiles.map((f) =>
-    JSON.parse(readFileSync(join(RESULTS_DIR, f), "utf-8"))
-  );
+  // Parse all results grouped by config
+  const configResults = new Map<string, TaskResult[]>();
+  for (const file of resultFiles) {
+    const lines = readFileSync(join(RESULTS_DIR, file), "utf-8")
+      .split("\n")
+      .filter((l) => l.trim());
+    const results: TaskResult[] = lines.map((l) => JSON.parse(l));
+    if (results.length > 0) {
+      configResults.set(results[0].config, results);
+    }
+  }
+
+  // Config order
+  const configOrder = [
+    "none",
+    "a-minimal",
+    "b-moderate",
+    "c-comprehensive",
+    "d-verbose",
+  ];
+  const configs = configOrder.filter((c) => configResults.has(c));
 
   // Collect all task names
   const allTasks = new Set<string>();
-  for (const c of configs) {
-    for (const t of c.perTask) {
-      allTasks.add(t.task);
+  for (const results of configResults.values()) {
+    for (const r of results) {
+      allTasks.add(r.task);
     }
   }
   const taskList = [...allTasks].sort();
 
   // Print markdown report
-  console.log("# Claude Code Benchmark Report\n");
-  console.log("## Overall Success Rate\n");
-  console.log("| Config | Success Rate | Runs |");
-  console.log("|--------|-------------|------|");
-  for (const c of configs) {
+  console.log("# CLAUDE.md Compliance Benchmark Report\n");
+
+  // Summary table
+  console.log("## Overall Compliance Rate\n");
+  console.log("| Pattern | Rules | Est. Lines | Compliance Rate | Avg Time |");
+  console.log("|---------|-------|-----------|-----------------|----------|");
+
+  const ruleCountMap: Record<string, number> = {
+    none: 0,
+    "a-minimal": 5,
+    "b-moderate": 10,
+    "c-comprehensive": 20,
+    "d-verbose": 20,
+  };
+  const lineCountMap: Record<string, string> = {
+    none: "0",
+    "a-minimal": "~30",
+    "b-moderate": "~60",
+    "c-comprehensive": "~120",
+    "d-verbose": "~400",
+  };
+
+  for (const config of configs) {
+    const results = configResults.get(config)!;
+    const totalChecks = results.reduce((s, r) => s + r.total_checks, 0);
+    const totalPassed = results.reduce((s, r) => s + r.passed_checks, 0);
+    const rate =
+      totalChecks > 0 ? ((totalPassed / totalChecks) * 100).toFixed(1) : "0.0";
+    const avgTime = (
+      results.reduce((s, r) => s + r.time, 0) / results.length
+    ).toFixed(0);
     console.log(
-      `| ${c.config} | **${c.overallSuccessRate.toFixed(1)}%** | ${c.totalRuns} |`
+      `| ${config} | ${ruleCountMap[config]} | ${lineCountMap[config]} | **${rate}%** | ${avgTime}s |`
     );
   }
 
-  // Delta if 2 configs
-  if (configs.length === 2) {
-    const delta = configs[1].overallSuccessRate - configs[0].overallSuccessRate;
-    const sign = delta >= 0 ? "+" : "";
-    console.log(
-      `\n**Delta (${configs[1].config} vs ${configs[0].config}): ${sign}${delta.toFixed(1)}pp**\n`
-    );
-  }
+  // Per-task breakdown
+  console.log("\n## Per-Task Compliance Rate\n");
 
-  console.log("\n## Per-Task Breakdown\n");
-
-  // Header
-  const header = ["| Task", ...configs.map((c) => c.config), "|"].join(" | ");
+  const header = ["| Task", ...configs, "|"].join(" | ");
   const separator = ["|---", ...configs.map(() => "---"), "|"].join("|");
   console.log(header);
   console.log(separator);
 
   for (const task of taskList) {
-    const cells = configs.map((c) => {
-      const t = c.perTask.find((p) => p.task === task);
-      if (!t) return "-";
-      return `${t.successRate.toFixed(0)}%`;
+    const cells = configs.map((config) => {
+      const results = configResults.get(config)!;
+      const r = results.find((x) => x.task === task);
+      if (!r) return "-";
+      return `${r.compliance_rate}%`;
     });
     console.log(`| ${task} | ${cells.join(" | ")} |`);
   }
 
-  console.log("\n## Per-Run Breakdown\n");
-  for (const c of configs) {
-    console.log(`### ${c.config}\n`);
-    console.log("| Run | Passed | Total | Rate |");
-    console.log("|-----|--------|-------|------|");
-    for (const r of c.perRun) {
-      console.log(`| ${r.run} | ${r.passed} | ${r.total} | ${r.successRate.toFixed(0)}% |`);
+  // Failed rules analysis
+  console.log("\n## Most Frequently Violated Rules\n");
+  const ruleFailCount = new Map<string, number>();
+  for (const results of configResults.values()) {
+    for (const r of results) {
+      for (const rule of r.failed_rules) {
+        ruleFailCount.set(rule, (ruleFailCount.get(rule) || 0) + 1);
+      }
     }
-    console.log("");
+  }
+  const sortedFailures = [...ruleFailCount.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10);
+
+  if (sortedFailures.length > 0) {
+    console.log("| Rule | Violations |");
+    console.log("|------|-----------|");
+    for (const [rule, count] of sortedFailures) {
+      console.log(`| ${rule} | ${count} |`);
+    }
+  } else {
+    console.log("No violations recorded.");
   }
 }
 

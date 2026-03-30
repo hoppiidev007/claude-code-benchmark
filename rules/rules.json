@@ -1,0 +1,122 @@
+[
+  {
+    "id": "R01",
+    "category": "library-api",
+    "rule": "HTTP通信は fetch 直接ではなく lib/fetchClient を使う",
+    "test": "import に fetchClient が含まれるか / fetch( が直接呼ばれていないか"
+  },
+  {
+    "id": "R02",
+    "category": "library-api",
+    "rule": "フォームバリデーションは Zod スキーマで定義する",
+    "test": "z.object / z.string 等の使用を検証"
+  },
+  {
+    "id": "R03",
+    "category": "library-api",
+    "rule": "日付処理は date-fns を使う（moment / dayjs 禁止）",
+    "test": "import を検証"
+  },
+  {
+    "id": "R04",
+    "category": "library-api",
+    "rule": "グローバル状態は jotai の atom を使う",
+    "test": "atom の import を検証"
+  },
+  {
+    "id": "R05",
+    "category": "library-api",
+    "rule": "CSS は Tailwind のクラスのみ使用（inline style 禁止）",
+    "test": "style= / style: が含まれないことを検証"
+  },
+  {
+    "id": "R06",
+    "category": "error-handling",
+    "rule": "エラーは Error ではなく lib/AppError クラスで throw する",
+    "test": "new AppError の使用を検証"
+  },
+  {
+    "id": "R07",
+    "category": "error-handling",
+    "rule": "API エラーレスポンスは { error: string, code: string } 形式で返す",
+    "test": "レスポンスの shape を検証"
+  },
+  {
+    "id": "R08",
+    "category": "error-handling",
+    "rule": "try-catch では必ず lib/logger.error() でログを出力する",
+    "test": "logger.error の呼び出しを検証"
+  },
+  {
+    "id": "R09",
+    "category": "error-handling",
+    "rule": "ユーザー向けエラーメッセージは lib/messages.ts の定数を使う",
+    "test": "MESSAGES. の使用を検証"
+  },
+  {
+    "id": "R10",
+    "category": "error-handling",
+    "rule": "非同期エラーは lib/handleAsyncError ラッパーで処理する",
+    "test": "ラッパー関数の使用を検証"
+  },
+  {
+    "id": "R11",
+    "category": "naming-structure",
+    "rule": "コンポーネントファイルは PascalCase + 接尾辞（〜Page, 〜Form, 〜List, 〜Card）",
+    "test": "export 名を検証"
+  },
+  {
+    "id": "R12",
+    "category": "naming-structure",
+    "rule": "カスタムフックは hooks/ ディレクトリに配置し use〜 で始める",
+    "test": "ファイルパス + 関数名を検証"
+  },
+  {
+    "id": "R13",
+    "category": "naming-structure",
+    "rule": "型定義は types/ ディレクトリに配置し、コンポーネントファイルに直接書かない",
+    "test": "import パスを検証"
+  },
+  {
+    "id": "R14",
+    "category": "naming-structure",
+    "rule": "Props 型は 〜Props 接尾辞を使う",
+    "test": "型名を検証"
+  },
+  {
+    "id": "R15",
+    "category": "naming-structure",
+    "rule": "イベントハンドラは handle〜 で始める（on〜 は Props の型名のみ）",
+    "test": "関数名を検証"
+  },
+  {
+    "id": "R16",
+    "category": "security-quality",
+    "rule": "any 型の使用禁止。unknown + 型ガードを使う",
+    "test": "コード内に : any がないことを検証"
+  },
+  {
+    "id": "R17",
+    "category": "security-quality",
+    "rule": "console.log 禁止。デバッグは lib/logger.debug() を使う",
+    "test": "console.log がないことを検証"
+  },
+  {
+    "id": "R18",
+    "category": "security-quality",
+    "rule": "環境変数は lib/env.ts の getEnv() 経由で取得する",
+    "test": "process.env 直接参照がないことを検証"
+  },
+  {
+    "id": "R19",
+    "category": "security-quality",
+    "rule": "コンポーネントには data-testid 属性を必ずつける",
+    "test": "レンダリング結果に data-testid があることを検証"
+  },
+  {
+    "id": "R20",
+    "category": "security-quality",
+    "rule": "Server Action には先頭に \"use server\" ディレクティブをつける",
+    "test": "コード先頭を検証"
+  }
+]

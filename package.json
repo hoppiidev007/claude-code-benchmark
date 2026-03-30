@@ -1,7 +1,7 @@
 {
   "name": "claude-code-benchmark",
-  "version": "0.2.0",
-  "description": "Benchmark for measuring CLAUDE.md effectiveness. 10 React/Next.js bug-fixing tasks with automated test-based scoring.",
+  "version": "1.0.0",
+  "description": "Benchmark for measuring CLAUDE.md rule compliance rate. 20 project-specific rules × 5 implementation tasks × 4 CLAUDE.md patterns.",
   "type": "module",
   "scripts": {
     "bench": "bash scripts/run-bench.sh",
@@ -11,14 +11,6 @@
     "test:task": "npx vitest run --reporter=verbose"
   },
   "devDependencies": {
-    "@testing-library/jest-dom": "^6.6.0",
-    "@testing-library/react": "^16.1.0",
-    "@testing-library/user-event": "^14.5.0",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "jsdom": "^25.0.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vitest": "^2.1.0"
